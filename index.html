@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NOFY TANTERAKA — L’académie des ambitions</title>
+<meta name="description" content="NOFY TANTERAKA, l’académie des ambitions. Ny nofinao, ny hoavinao.">
+<meta name="theme-color" content="#F4F1E9">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="NOFY">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Manrope:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Aller au contenu</a>
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a href="#/" class="logo" aria-label="NOFY TANTERAKA, accueil">
+      <span class="logo-nofy">NOFY</span><span class="logo-tant">TANTERAKA</span>
+    </a>
+    <nav class="topnav" aria-label="Navigation principale">
+      <a href="#/catalogue">Formations</a>
+      <a href="#/tarifs">Tarifs</a>
+    </nav>
+    <div id="account-slot" class="account-slot"></div>
+  </div>
+</header>
+<main id="main" tabindex="-1"><p class="loading wrap">Chargement…</p></main>
+<nav class="tabbar" aria-label="Navigation de l’application">
+  <a href="#/" data-tab="accueil"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9H3z"/></svg>Accueil</a>
+  <a href="#/catalogue" data-tab="catalogue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v15H4zM13 5h7v15h-7z"/></svg>Formations</a>
+  <a href="#/espace" data-tab="espace"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Mon espace</a>
+</nav>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
