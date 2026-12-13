@@ -166,3 +166,4 @@ p{margin:0}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--olive);color:var(--ivoire);padding:12px 20px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .5s,transform .5s var(--ease);max-width:90vw;z-index:50}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .section-head + .empty,.section-head + .course-list .course:first-child{border-top:0}
+.uni label.btn{position:relative}

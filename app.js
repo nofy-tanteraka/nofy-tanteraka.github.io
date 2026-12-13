@@ -416,6 +416,10 @@ async function viewMember() {
       ${(notifs.data || []).length ? `<div class="course-list">${notifs.data.map((n) => `<div class="course" style="cursor:default"><span class="t" style="font-size:20px">${esc(n.title)}</span><span class="p muted" style="font-size:12px">${esc(date(n.created_at))}</span><span class="m">${esc(n.body)}</span></div>`).join('')}</div>`
         : '<p class="muted">Aucune notification pour le moment.</p>'}
     </div>
+    ${isAdmin ? `<div class="block">
+      <h2>Administration</h2>
+      <a class="btn" href="#/admin/photos">Photos du site</a>
+    </div>` : ''}
     <div class="block">
       <h2>Mon compte</h2>
       <p>${esc(profile && profile.full_name)}<br><span class="muted">${esc(session.user.email)}${profile && profile.phone ? ' · ' + esc(profile.phone) : ''}</span></p>
@@ -434,6 +438,95 @@ function viewSetup() {
     <h1 class="h-l">Presque prêt.</h1>
     <p>Ouvre le fichier <strong>config.js</strong> et colle l’adresse de ton projet Supabase et ta clé publique.</p>
   </div></section>`;
+}
+
+
+// ---------- espace admin : photos du site ----------
+const isAdmin = () => profile && (profile.role === 'admin' || profile.role === 'super_admin') && !profile.is_blocked;
+
+// Réduit la photo (1400 px max, JPEG) pour un chargement rapide sur réseau lent
+async function compressImage(file, max = 1400, quality = 0.82) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Cette image ne peut pas être lue. Essaie une photo JPEG ou PNG.')); i.src = url; });
+    const r = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * r); c.height = Math.round(img.naturalHeight * r);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((res) => c.toBlob(res, 'image/jpeg', quality));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+const PHOTO_SLOTS = [
+  { slot: 'accueil', label: 'Accueil', hint: 'Grande image de la page d’accueil' },
+  { slot: 'business', label: 'NOFY BUSINESS' }, { slot: 'mindset', label: 'NOFY MINDSET' },
+  { slot: 'freelance', label: 'NOFY FREELANCE' }, { slot: 'creator', label: 'NOFY CREATOR' },
+  { slot: 'digital', label: 'NOFY DIGITAL' }, { slot: 'finance', label: 'NOFY FINANCE' },
+];
+
+async function viewAdminPhotos() {
+  if (!session) { location.hash = '#/connexion'; return ''; }
+  if (!profile) await loadProfile();
+  if (!isAdmin()) return viewNotFound();
+  const [{ data: unis }, { data: hero }] = await Promise.all([
+    sb.from('universes').select('slug, image_url'),
+    sb.from('site_content').select('image_url').eq('key', 'accueil_photo').maybeSingle(),
+  ]);
+  const current = { accueil: hero && hero.image_url };
+  (unis || []).forEach((u) => (current[u.slug] = u.image_url));
+  return `
+  <section class="wrap" style="padding-top:48px;padding-bottom:88px">
+    <a class="link" href="#/espace">← Mon espace</a>
+    <h1 class="h-l reveal" style="margin:24px 0 10px">Photos du site</h1>
+    <p class="muted" style="max-width:560px;margin-bottom:36px">Appuie sur « Choisir une photo » et prends une image dans ta galerie. Elle est allégée automatiquement, puis elle apparaît tout de suite sur le site. Format conseillé : vertical.</p>
+    <div class="grid">${PHOTO_SLOTS.map((p, i) => {
+      const img = safeUrl(current[p.slot]);
+      return `<div class="uni">
+        <div class="uni-visual">${img ? `<img src="${esc(img)}" alt="">` : `<span class="num" aria-hidden="true">${i === 0 ? 'N' : roman(i - 1)}</span>`}</div>
+        <span class="uni-name">${esc(p.label)}</span>
+        ${p.hint ? `<span class="muted" style="font-size:13px">${esc(p.hint)}</span>` : ''}
+        <label class="btn" style="cursor:pointer">Choisir une photo<input type="file" accept="image/*" data-slot="${p.slot}" style="position:absolute;width:1px;height:1px;opacity:0"></label>
+        ${img ? `<button class="btn ghost small" data-remove="${p.slot}">Retirer la photo</button>` : ''}
+      </div>`;
+    }).join('')}</div>
+  </section>`;
+}
+
+async function savePhoto(slot, url) {
+  if (slot === 'accueil') return sb.from('site_content').upsert({ key: 'accueil_photo', image_url: url, updated_at: new Date().toISOString() });
+  return sb.from('universes').update({ image_url: url }).eq('slug', slot);
+}
+
+function bindAdminPhotos() {
+  document.querySelectorAll('input[data-slot]').forEach((input) => input.addEventListener('change', async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const slot = input.dataset.slot;
+    const label = input.closest('label');
+    label.firstChild.textContent = 'Envoi en cours…';
+    try {
+      const blob = await compressImage(file);
+      const path = `${slot}-${Date.now()}.jpg`;
+      const up = await sb.storage.from('site-images').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
+      if (up.error) throw up.error;
+      const url = sb.storage.from('site-images').getPublicUrl(path).data.publicUrl;
+      const { error } = await savePhoto(slot, url);
+      if (error) throw error;
+      delete cache.universes; delete cache.site;
+      toast('Photo mise à jour sur le site.');
+      router();
+    } catch (e) {
+      label.firstChild.textContent = 'Choisir une photo';
+      toast('Échec de l’envoi : ' + frenchError(e));
+    }
+  }));
+  document.querySelectorAll('button[data-remove]').forEach((b) => b.addEventListener('click', async () => {
+    const { error } = await savePhoto(b.dataset.remove, null);
+    if (error) return toast(frenchError(error));
+    delete cache.universes; delete cache.site;
+    toast('Photo retirée.');
+    router();
+  }));
 }
 
 // ---------- formulaires ----------
@@ -531,6 +624,7 @@ async function router() {
     catalogue: () => viewCatalogue(), univers: () => viewCatalogue(arg),
     formation: () => viewCourse(arg), tarifs: viewPricing, connexion: viewLogin, inscription: viewSignup,
     'mot-de-passe': viewForgot, 'nouveau-mot-de-passe': viewNewPassword, espace: viewMember,
+    admin: () => (arg === 'photos' ? viewAdminPhotos() : viewNotFound()),
   };
   const fn = page ? (views[page] || viewNotFound) : viewHome;
   try {
@@ -538,6 +632,7 @@ async function router() {
     if (html === '') return;
     $main.innerHTML = html;
     bindForms();
+    bindAdminPhotos();
     window.scrollTo(0, 0);
     $main.focus({ preventScroll: true });
   } catch (e) {
