@@ -125,6 +125,7 @@ const priceOf = (c, pricing) => (c.price_override_ar ?? pricing.tiers[c.level]);
 const footer = () => `
 <div class="wrap"><footer class="footer">
   <span>© ${new Date().getFullYear()} NOFY TANTERAKA — L’académie des ambitions</span>
+  <a class="link" href="#/portfolios">Portfolios UGC</a>
   <span class="serif italic" style="font-size:16px;letter-spacing:0">Ny nofinao, ny hoavinao.</span>
 </footer></div>`;
 
@@ -470,17 +471,23 @@ const PHOTO_SLOTS = [
   { slot: 'business', label: 'NOFY BUSINESS' }, { slot: 'mindset', label: 'NOFY MINDSET' },
   { slot: 'freelance', label: 'NOFY FREELANCE' }, { slot: 'creator', label: 'NOFY CREATOR' },
   { slot: 'digital', label: 'NOFY DIGITAL' }, { slot: 'finance', label: 'NOFY FINANCE' },
+  { slot: 'portfolio1', label: 'Exemple de portfolio 1', hint: 'Page « Portfolios UGC »' },
+  { slot: 'portfolio2', label: 'Exemple de portfolio 2', hint: 'Page « Portfolios UGC »' },
+  { slot: 'portfolio3', label: 'Exemple de portfolio 3', hint: 'Page « Portfolios UGC »' },
+  { slot: 'portfolio4', label: 'Exemple de portfolio 4', hint: 'Page « Portfolios UGC »' },
 ];
+const isSiteSlot = (slot) => slot === 'accueil' || slot.startsWith('portfolio');
 
 async function viewAdminPhotos() {
   if (!session) { location.hash = '#/connexion'; return ''; }
   if (!profile) await loadProfile();
   if (!isAdmin()) return viewNotFound();
-  const [{ data: unis }, { data: hero }] = await Promise.all([
+  const [{ data: unis }, { data: site }] = await Promise.all([
     sb.from('universes').select('slug, image_url'),
-    sb.from('site_content').select('image_url').eq('key', 'accueil_photo').maybeSingle(),
+    sb.from('site_content').select('key, image_url'),
   ]);
-  const current = { accueil: hero && hero.image_url };
+  const current = {};
+  (site || []).forEach((r) => { if (/_photo$/.test(r.key)) current[r.key.replace(/_photo$/, '')] = r.image_url; });
   (unis || []).forEach((u) => (current[u.slug] = u.image_url));
   return `
   <section class="wrap" style="padding-top:48px;padding-bottom:88px">
@@ -490,7 +497,7 @@ async function viewAdminPhotos() {
     <div class="grid">${PHOTO_SLOTS.map((p, i) => {
       const img = safeUrl(current[p.slot]);
       return `<div class="uni">
-        <div class="uni-visual">${img ? `<img src="${esc(img)}" alt="">` : `<span class="num" aria-hidden="true">${i === 0 ? 'N' : roman(i - 1)}</span>`}</div>
+        <div class="uni-visual">${img ? `<img src="${esc(img)}" alt="">` : `<span class="num" aria-hidden="true">${i === 0 ? 'N' : i <= 6 ? roman(i - 1) : 'P'}</span>`}</div>
         <span class="uni-name">${esc(p.label)}</span>
         ${p.hint ? `<span class="muted" style="font-size:13px">${esc(p.hint)}</span>` : ''}
         <label class="btn" style="cursor:pointer">Choisir une photo<input type="file" accept="image/*" data-slot="${p.slot}" style="position:absolute;width:1px;height:1px;opacity:0"></label>
@@ -501,7 +508,7 @@ async function viewAdminPhotos() {
 }
 
 async function savePhoto(slot, url) {
-  if (slot === 'accueil') return sb.from('site_content').upsert({ key: 'accueil_photo', image_url: url, updated_at: new Date().toISOString() });
+  if (isSiteSlot(slot)) return sb.from('site_content').upsert({ key: `${slot}_photo`, image_url: url, updated_at: new Date().toISOString() });
   return sb.from('universes').update({ image_url: url }).eq('slug', slot);
 }
 
@@ -620,7 +627,7 @@ const STATUS = { brouillon: 'Brouillon', en_relecture: 'En relecture', publiee: 
 
 // Mise en forme simple du texte des leçons (titres, listes, tableaux, gras, italique)
 function md(src) {
-  const inl = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>');
+  const inl = (s) => esc(s).replace(/\[([^\]]+)\]\((#\/[\w\-\/]*)\)/g, '<a class="link" href="$2">$1</a>').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>');
   const lines = String(src || '').split('\n');
   const out = []; let i = 0;
   while (i < lines.length) {
@@ -896,6 +903,53 @@ function bindAdminVideos() {
   }));
 }
 
+// ---------- page publique : portfolios UGC d'Aina ----------
+const WHATSAPP = '41762432574';
+const waLink = (txt) => `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(txt)}`;
+const OFFERS = [
+  { name: 'Standard', price: '85 €', items: ['5 sections : couverture, présentation, réalisations UGC (6 vidéos maximum), services proposés, contact et réseaux sociaux', 'Design personnalisé, adapté au téléphone et à l’ordinateur', 'Une série de retouches incluse'] },
+  { name: 'Pro', price: '115 €', feature: true, items: ['7 sections : couverture, présentation, réalisations UGC classées par spécialité (12 vidéos maximum), services proposés, « Pourquoi travailler avec moi ? », collaborations et témoignages (si tu en as), contact et réseaux sociaux', 'Direction artistique premium et textes rédigés pour toi', 'Deux séries de retouches incluses'] },
+];
+async function viewPortfolios() {
+  const site = await getSiteContent();
+  const pics = [1, 2, 3, 4].map((n) => safeUrl(site[`portfolio${n}_photo`] && site[`portfolio${n}_photo`].image_url)).filter(Boolean);
+  return `
+  <div class="wrap"><section class="course-head">
+    <span class="eyebrow">NOFY CREATOR · Service personnalisé</span>
+    <h1 class="h-l reveal">Ton portfolio UGC, prêt à envoyer aux marques.</h1>
+    <p style="max-width:620px">Aina crée ton portfolio à ton image : selon tes goûts, ta spécialité, ton univers et tes couleurs. Tu fournis tes photos et tes vidéos, et tu reçois un site Canva défilant, prêt à envoyer aux marques. Tu pourras le modifier toi-même après la livraison.</p>
+  </section></div>
+  ${pics.length ? `<section class="wrap"><div class="pf-gallery">${pics.map((u) => `<img src="${esc(u)}" alt="Exemple de portfolio UGC" loading="lazy">`).join('')}</div></section>` : ''}
+  <section class="wrap" style="padding-bottom:40px">
+    <div class="prices">${OFFERS.map((o) => `
+      <div class="price${o.feature ? ' feature' : ''}">
+        <span class="label">Portfolio ${esc(o.name)}</span>
+        <span class="amount">${esc(o.price)}</span>
+        <ul class="pf-list">${o.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+        <a class="btn ${o.feature ? 'light' : ''} full" href="${esc(waLink(`Bonjour Aina, je souhaite commander le portfolio UGC ${o.name}.`))}" target="_blank" rel="noopener">Commander sur WhatsApp</a>
+      </div>`).join('')}
+    </div>
+  </section>
+  <section class="wrap" style="padding-bottom:88px">
+    <div class="block">
+      <h2>Dans les deux offres</h2>
+      <ul class="pf-list">
+        <li>Livraison en 3 à 5 jours ouvrés</li>
+        <li>Photos et vidéos fournies par toi</li>
+        <li>Aucun tarif affiché dans le portfolio</li>
+        <li>Un appel à l’action qui pousse les marques à te contacter</li>
+        <li>Personnalisation selon ton univers et ton identité visuelle</li>
+      </ul>
+    </div>
+    <div class="block">
+      <h2>En option</h2>
+      <p>Ta grille tarifaire professionnelle séparée (rate card) : <strong>25 €</strong>.</p>
+    </div>
+    <a class="btn" href="${esc(waLink('Bonjour Aina, j’ai une question sur les portfolios UGC.'))}" target="_blank" rel="noopener">Poser une question sur WhatsApp</a>
+  </section>
+  ${footer()}`;
+}
+
 // ---------- routeur ----------
 function parseRoute() {
   const h = location.hash || '#/';
@@ -915,7 +969,7 @@ async function router() {
     formation: () => viewCourse(arg), tarifs: viewPricing, connexion: viewLogin, inscription: viewSignup,
     'mot-de-passe': viewForgot, 'nouveau-mot-de-passe': viewNewPassword, espace: viewMember,
     admin: () => (arg === 'photos' ? viewAdminPhotos() : arg === 'videos' ? viewAdminVideos() : viewNotFound()),
-    lecon: () => viewLesson(arg), evaluation: () => viewFinal(arg),
+    lecon: () => viewLesson(arg), evaluation: () => viewFinal(arg), portfolios: viewPortfolios,
   };
   const fn = page ? (views[page] || viewNotFound) : viewHome;
   try {

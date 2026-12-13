@@ -210,3 +210,10 @@ pre.tpl{background:#fffdf8;border:1px solid var(--lin);padding:18px;font-family:
 .vrow{border-top:1px solid var(--lin);padding-top:18px;display:flex;flex-direction:column;gap:12px}
 .vrow-t{display:flex;flex-direction:column;gap:4px}
 .vrow video{width:100%;max-width:260px;max-height:360px;background:var(--olive)}
+
+/* Portfolios UGC */
+.pf-gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:40px}
+@media (min-width:760px){.pf-gallery{grid-template-columns:repeat(4,1fr)}}
+.pf-gallery img{width:100%;aspect-ratio:9/16;object-fit:cover;background:var(--lin)}
+.pf-list{margin:6px 0 10px;padding-left:18px;display:flex;flex-direction:column;gap:8px;font-size:14px}
+.footer .link{align-self:center}
