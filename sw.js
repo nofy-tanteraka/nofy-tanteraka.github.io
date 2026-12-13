@@ -1,6 +1,6 @@
 // NOFY TANTERAKA — mise en cache pour un chargement rapide sur réseau lent.
 // À chaque nouvelle version de l'application, augmenter le numéro ci-dessous.
-const VERSION = 'nofy-v2.1.0';
+const VERSION = 'nofy-v2.2.0';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

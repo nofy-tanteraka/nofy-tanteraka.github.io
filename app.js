@@ -260,7 +260,7 @@ async function viewPricing() {
 async function viewCourse(slug) {
   const pricing = await getPricing();
   const { data: c, error } = await sb.from('courses')
-    .select('id, slug, title_fr, summary_fr, level, price_override_ar, in_subscription, cover_url, universe_id, universes(name, slug), modules(id, position, title_fr, lessons(id, position, title_fr, duration_min, is_preview))')
+    .select('id, slug, title_fr, summary_fr, level, price_override_ar, in_subscription, cover_url, universe_id, status, universes(name, slug), modules(id, position, title_fr, lessons(id, position, title_fr, duration_min, is_preview))')
     .eq('slug', slug).maybeSingle();
   if (error) throw error;
   if (!c) return viewNotFound();
@@ -277,11 +277,17 @@ async function viewCourse(slug) {
     ]);
     access = !!enr || (c.in_subscription && sub && sub.length > 0);
   }
+  if (canManage()) access = true;
+  const done = access ? await doneLessons() : new Set();
+  const flat = []; modules.forEach((m) => (m.lessons || []).forEach((l) => flat.push(l)));
+  const nextLesson = flat.find((l) => !done.has(l.id)) || flat[0];
+  const nbDone = flat.filter((l) => done.has(l.id)).length;
   const monthly = pricing.plans.find((p) => p.code === 'mensuel');
   const buyBox = access
-    ? `<div class="buy"><span class="label">Ta formation</span><span class="serif" style="font-size:26px;line-height:1.15">Tu as accès à cette formation.</span>
-        <button class="btn full" disabled>Lecteur de cours — bientôt</button>
-        <span class="muted" style="font-size:13px">Le lecteur de cours (vidéos, audios, PDF, quiz) arrive à la prochaine étape.</span></div>`
+    ? `<div class="buy"><span class="label">Ta formation</span><span class="serif" style="font-size:26px;line-height:1.15">${nbDone === 0 ? 'Prête quand tu l’es.' : nbDone >= flat.length ? 'Toutes les étapes sont terminées.' : `${nbDone} étape${nbDone > 1 ? 's' : ''} sur ${flat.length} terminée${nbDone > 1 ? 's' : ''}.`}</span>
+        ${nextLesson ? `<a class="btn full" href="#/lecon/${esc(nextLesson.id)}">${nbDone === 0 ? 'Commencer' : 'Continuer'}</a>` : ''}
+        <a class="btn ghost full" href="#/evaluation/${esc(c.slug)}">Évaluation finale</a>
+        ${canManage() && c.status !== 'publiee' ? `<span class="muted" style="font-size:13px">Statut : ${esc(STATUS[c.status])}. Toi seule la vois. Publie-la depuis « Vidéos des formations ».</span>` : ''}</div>`
     : `<div class="buy"><span class="label">${esc(LEVELS[c.level])}</span><span class="amount">${ar(priceOf(c, pricing))}</span>
         <span style="font-size:14px">Accès à vie à la formation.</span>
         ${c.in_subscription && monthly ? `<span class="muted" style="font-size:13px">Ou incluse dans l’abonnement à ${ar(monthly.price_ar)} par mois.</span>` : ''}
@@ -303,7 +309,9 @@ async function viewCourse(slug) {
         <h2 class="h-m" style="margin-bottom:20px">Programme</h2>
         ${modules.length ? modules.map((m, i) => `
           <div class="module"><span class="eyebrow">Module ${i + 1}</span><h3>${esc(m.title_fr)}</h3>
-            ${(m.lessons || []).map((l) => `<div class="lesson"><span>${esc(l.title_fr)}</span>${l.is_preview ? '<span class="tag">Aperçu offert</span>' : l.duration_min ? `<span class="muted">${l.duration_min} min</span>` : ''}</div>`).join('')}
+            ${(m.lessons || []).map((l) => access
+              ? `<a class="lesson" href="#/lecon/${esc(l.id)}"><span>${done.has(l.id) ? '✓ ' : ''}${esc(l.title_fr)}</span><span class="muted">${l.duration_min ? l.duration_min + ' min' : ''} →</span></a>`
+              : `<div class="lesson"><span>${esc(l.title_fr)}</span>${l.is_preview ? '<span class="tag">Aperçu offert</span>' : l.duration_min ? `<span class="muted">${l.duration_min} min</span>` : ''}</div>`).join('')}
           </div>`).join('') : '<p class="muted">Programme en cours de finalisation.</p>'}
       </div>
       <aside>${buyBox}</aside>
@@ -418,7 +426,7 @@ async function viewMember() {
     </div>
     ${isAdmin ? `<div class="block">
       <h2>Administration</h2>
-      <a class="btn" href="#/admin/photos">Photos du site</a>
+      <div class="admin-actions"><a class="btn" href="#/admin/videos">Vidéos des formations</a><a class="btn ghost" href="#/admin/photos">Photos du site</a></div>
     </div>` : ''}
     <div class="block">
       <h2>Mon compte</h2>
@@ -606,6 +614,288 @@ function bindForms() {
   });
 }
 
+// ---------- lecteur de cours ----------
+const canManage = () => profile && !profile.is_blocked && (profile.role === 'super_admin' || profile.role === 'admin');
+const STATUS = { brouillon: 'Brouillon', en_relecture: 'En relecture', publiee: 'Publiée', archivee: 'Archivée' };
+
+// Mise en forme simple du texte des leçons (titres, listes, tableaux, gras, italique)
+function md(src) {
+  const inl = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>');
+  const lines = String(src || '').split('\n');
+  const out = []; let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^```/.test(l)) {
+      const buf = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++; out.push(`<pre class="tpl">${esc(buf.join('\n'))}</pre>`); continue;
+    }
+    const h = l.match(/^(#{2,4})\s+(.*)/);
+    if (h) { out.push(`<h3>${inl(h[2])}</h3>`); i++; continue; }
+    if (/^---\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
+    if (/^\|/.test(l)) {
+      const rows = [];
+      while (i < lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
+      const cells = (r) => r.replace(/^\||\|\s*$/g, '').split('|').map((c) => c.trim());
+      const body = rows.filter((r) => !/^\|[\s|:-]+\|?\s*$/.test(r));
+      const [head, ...rest] = body;
+      out.push(`<div class="tbl"><table><thead><tr>${cells(head).map((c) => `<th>${inl(c)}</th>`).join('')}</tr></thead><tbody>${rest.map((r) => `<tr>${cells(r).map((c) => `<td>${inl(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    const li = l.match(/^\s*(\d+\.|-)\s+(?:\[ \]\s+)?(.*)/);
+    if (li) {
+      const ordered = /\d/.test(li[1]); const items = [];
+      while (i < lines.length) {
+        const m = lines[i].match(/^\s*(\d+\.|-)\s+(?:\[ \]\s+)?(.*)/);
+        if (!m) break; items.push(`<li>${inl(m[2])}</li>`); i++;
+      }
+      out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`); continue;
+    }
+    if (!l.trim()) { i++; continue; }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{2,4}\s|\||```|---\s*$|\s*(\d+\.|-)\s)/.test(lines[i])) buf.push(lines[i++]);
+    out.push(`<p>${inl(buf.join(' '))}</p>`);
+  }
+  return out.join('');
+}
+
+// Plan complet d'une formation (modules et leçons triés)
+async function courseOutline(courseId) {
+  const { data, error } = await sb.from('modules').select('id, position, title_fr, lessons(id, position, title_fr)').eq('course_id', courseId).order('position');
+  if (error) throw error;
+  const flat = [];
+  (data || []).forEach((m) => (m.lessons || []).sort((a, b) => a.position - b.position).forEach((l) => flat.push(l)));
+  return flat;
+}
+async function doneLessons() {
+  if (!session) return new Set();
+  const { data } = await sb.from('lesson_progress').select('lesson_id').eq('user_id', session.user.id);
+  return new Set((data || []).map((r) => r.lesson_id));
+}
+
+function quizForm(quiz, questions, formId) {
+  return `<form class="quiz" id="${formId}" data-quiz="${esc(quiz.id)}">
+    ${questions.map((q, n) => `<fieldset class="q" data-q="${esc(q.id)}"><legend><span class="qn">${n + 1}</span>${esc(q.question_fr)}</legend>
+      ${(q.options_fr || []).map((o, j) => `<label class="opt"><input type="radio" name="q-${esc(q.id)}" value="${j}" required><span>${esc(o)}</span></label>`).join('')}
+      <div class="corr" hidden></div></fieldset>`).join('')}
+    <div id="${formId}-msg"></div>
+    <button class="btn" type="submit">Valider mes réponses</button>
+  </form>`;
+}
+
+async function loadQuiz(filter) {
+  let q = sb.from('quizzes').select('id, title_fr, pass_score, is_final, quiz_questions(id, position, question_fr, options_fr)');
+  Object.entries(filter).forEach(([k, v]) => (q = v === null ? q.is('lesson_id', null) : q.eq(k, v)));
+  const { data } = await q.limit(1);
+  const quiz = data && data[0];
+  if (!quiz) return null;
+  quiz.quiz_questions.sort((a, b) => a.position - b.position);
+  return quiz;
+}
+
+async function viewLesson(id) {
+  if (!session) { location.hash = '#/connexion'; return ''; }
+  if (!profile) await loadProfile();
+  const { data: lesson, error } = await sb.from('lessons').select('id, title_fr, position, modules(course_id, courses(id, slug, title_fr, status))').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!lesson) return viewNotFound();
+  const course = lesson.modules.courses;
+  const [{ data: content }, { data: exs }, quiz, outline, done] = await Promise.all([
+    sb.from('lesson_contents').select('body_fr, video_path').eq('lesson_id', id).maybeSingle(),
+    sb.from('exercises').select('prompt_fr, position').eq('lesson_id', id).order('position'),
+    loadQuiz({ lesson_id: id }),
+    courseOutline(course.id),
+    doneLessons(),
+  ]);
+  const back = `<a class="link" href="#/formation/${esc(course.slug)}">← ${esc(course.title_fr)}</a>`;
+  if (!content) {
+    return `<section class="wrap"><div class="auth">${back}<h1 class="h-l">${esc(lesson.title_fr)}</h1>
+      <p>Cette leçon fait partie de la formation. Elle s’ouvre dès que ton accès est validé.</p>
+      <a class="btn" href="#/formation/${esc(course.slug)}">Voir la formation</a></div></section>`;
+  }
+  let video = '';
+  if (content.video_path) {
+    const { data: signed } = await sb.storage.from('course-media').createSignedUrl(content.video_path, 3600);
+    if (signed && signed.signedUrl) {
+      video = `<div class="player" oncontextmenu="return false">
+        <video src="${esc(signed.signedUrl)}" controls playsinline preload="metadata" controlslist="nodownload noplaybackrate" disablepictureinpicture></video>
+        <span class="wm" aria-hidden="true">${esc(session.user.email)}</span></div>`;
+    } else video = `<div class="note">La vidéo ne peut pas être chargée pour le moment. Le texte de la leçon est juste en dessous.</div>`;
+  }
+  const idx = outline.findIndex((l) => l.id === id);
+  const prev = outline[idx - 1], next = outline[idx + 1];
+  const isDone = done.has(id);
+  return `
+  <article class="wrap lesson-page">
+    <div class="lesson-top">${back}${canManage() && course.status !== 'publiee' ? `<span class="tag">${esc(STATUS[course.status])}</span>` : ''}</div>
+    <span class="eyebrow">Étape ${idx + 1} sur ${outline.length}</span>
+    <h1 class="h-l reveal">${esc(lesson.title_fr)}</h1>
+    <div class="progress" aria-hidden="true">${outline.map((l, n) => `<i class="${done.has(l.id) ? 'on' : ''}${n === idx ? ' cur' : ''}"></i>`).join('')}</div>
+    ${video}
+    <div class="lesson-body">${md(content.body_fr)}</div>
+    ${(exs || []).map((e) => `<div class="exercise"><span class="eyebrow">À toi de jouer</span><p>${esc(e.prompt_fr)}</p></div>`).join('')}
+    ${quiz ? `<section class="quiz-block"><h2 class="h-m">${esc(quiz.title_fr)}</h2>${quizForm(quiz, quiz.quiz_questions, 'f-quiz')}</section>` : ''}
+    <div class="lesson-end">
+      ${isDone ? '<p class="done">✓ Étape terminée</p>' : `<button class="btn" id="b-done" data-lesson="${esc(id)}">J’ai terminé cette étape</button>`}
+      <nav class="lesson-nav">
+        ${prev ? `<a class="link" href="#/lecon/${esc(prev.id)}">← Étape précédente</a>` : '<span></span>'}
+        ${next ? `<a class="link" href="#/lecon/${esc(next.id)}">Étape suivante →</a>` : `<a class="link" href="#/evaluation/${esc(course.slug)}">Évaluation finale →</a>`}
+      </nav>
+    </div>
+  </article>`;
+}
+
+async function viewFinal(slug) {
+  if (!session) { location.hash = '#/connexion'; return ''; }
+  if (!profile) await loadProfile();
+  const { data: c } = await sb.from('courses').select('id, slug, title_fr').eq('slug', slug).maybeSingle();
+  if (!c) return viewNotFound();
+  const back = `<a class="link" href="#/formation/${esc(c.slug)}">← ${esc(c.title_fr)}</a>`;
+  const [quiz, { data: cert }] = await Promise.all([
+    loadQuiz({ course_id: c.id, is_final: true }),
+    sb.from('certificates').select('code, issued_at').eq('user_id', session.user.id).eq('course_id', c.id).maybeSingle(),
+  ]);
+  if (!quiz) return `<section class="wrap"><div class="auth">${back}<h1 class="h-l">Évaluation finale</h1><p>L’évaluation s’ouvre dès que ton accès à la formation est validé.</p></div></section>`;
+  return `
+  <article class="wrap lesson-page">
+    <div class="lesson-top">${back}</div>
+    <span class="eyebrow">Évaluation finale</span>
+    <h1 class="h-l reveal">${esc(c.title_fr)}</h1>
+    ${cert ? certificateCard(c.title_fr, cert) : `<p class="muted" style="max-width:600px">Réponds aux ${quiz.quiz_questions.length} questions. L’attestation est délivrée avec au moins ${quiz.pass_score} % de bonnes réponses, une fois toutes les étapes terminées. Tu peux recommencer autant de fois que tu veux.</p>`}
+    <section class="quiz-block">${quizForm(quiz, quiz.quiz_questions, 'f-final')}</section>
+  </article>`;
+}
+
+function certificateCard(title, cert) {
+  const name = (profile && profile.full_name) || '';
+  return `<div class="cert">
+    <span class="logo-nofy">NOFY</span><span class="logo-tant">TANTERAKA</span>
+    <span class="eyebrow" style="margin-top:22px">Attestation de réussite</span>
+    <span class="serif cert-name">${esc(name)}</span>
+    <span>a réussi la formation</span>
+    <span class="serif" style="font-size:26px">${esc(title)}</span>
+    <span class="muted" style="font-size:12px">Le ${esc(new Date(cert.issued_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }))} · Code ${esc(cert.code)}</span>
+    <span class="muted" style="font-size:11px">Attestation interne à l’académie NOFY TANTERAKA.</span>
+  </div>`;
+}
+
+function bindLesson() {
+  const b = document.getElementById('b-done');
+  if (b) b.addEventListener('click', async () => {
+    b.disabled = true;
+    const { error } = await sb.from('lesson_progress').insert({ user_id: session.user.id, lesson_id: b.dataset.lesson });
+    if (error && error.code !== '23505') { b.disabled = false; return toast(frenchError(error)); }
+    toast('Bravo, étape terminée !');
+    router();
+  });
+  document.querySelectorAll('form.quiz').forEach((form) => form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const answers = {};
+    form.querySelectorAll('fieldset.q').forEach((fs) => {
+      const c = fs.querySelector('input:checked');
+      if (c) answers[fs.dataset.q] = Number(c.value);
+    });
+    busy(form, true);
+    const { data, error } = await sb.rpc('submit_quiz', { p_quiz_id: form.dataset.quiz, p_answers: answers });
+    busy(form, false);
+    if (error) return msg(form.id + '-msg', esc(frenchError(error)));
+    (data.corrections || []).forEach((c) => {
+      const fs = form.querySelector(`fieldset[data-q="${CSS.escape(c.question_id)}"]`);
+      if (!fs) return;
+      const ok = Number(c.ta_reponse) === c.bonne_reponse;
+      fs.classList.toggle('ok', ok); fs.classList.toggle('ko', !ok);
+      fs.querySelectorAll('label.opt').forEach((lab, j) => lab.classList.toggle('right', j === c.bonne_reponse));
+      const box = fs.querySelector('.corr');
+      box.hidden = false;
+      box.innerHTML = `<strong>${ok ? 'Bonne réponse.' : 'Pas tout à fait.'}</strong> ${esc(c.explication_fr || '')}`;
+    });
+    const final = form.id === 'f-final';
+    let text = `Ton score : <strong>${data.score} %</strong>. ${data.reussi ? 'Réussi !' : 'Relis l’étape et réessaie.'}`;
+    if (final && data.reussi && data.attestation) text += ' Ton attestation est prête.';
+    if (final && data.reussi && !data.attestation) text += ' Termine toutes les étapes pour recevoir ton attestation.';
+    msg(form.id + '-msg', text, data.reussi ? 'success' : 'error');
+    if (final && data.attestation) setTimeout(router, 1800);
+  }));
+}
+
+// ---------- espace admin : vidéos des formations ----------
+const MAX_VIDEO_MB = 50;
+async function viewAdminVideos() {
+  if (!session) { location.hash = '#/connexion'; return ''; }
+  if (!profile) await loadProfile();
+  if (!isAdmin()) return viewNotFound();
+  const { data: courses, error } = await sb.from('courses')
+    .select('id, slug, title_fr, status, modules(position, lessons(id, position, title_fr, lesson_contents(video_path)))').order('created_at');
+  if (error) throw error;
+  const rows = await Promise.all((courses || []).map(async (c) => {
+    const lessons = [];
+    (c.modules || []).sort((a, b) => a.position - b.position).forEach((m) => (m.lessons || []).sort((a, b) => a.position - b.position).forEach((l) => lessons.push(l)));
+    const paths = lessons.map((l) => { const lc = Array.isArray(l.lesson_contents) ? l.lesson_contents[0] : l.lesson_contents; return (lc && lc.video_path) || null; });
+    const signed = await Promise.all(paths.map((p) => (p ? sb.storage.from('course-media').createSignedUrl(p, 3600).then((r) => r.data && r.data.signedUrl) : null)));
+    return `<div class="admin-course">
+      <div class="admin-course-head"><h2 class="h-m">${esc(c.title_fr)}</h2><span class="tag">${esc(STATUS[c.status])}</span></div>
+      <div class="admin-actions">
+        <a class="btn ghost small" href="#/formation/${esc(c.slug)}">Voir la formation</a>
+        ${c.status === 'publiee' ? `<button class="btn ghost small" data-status="en_relecture" data-course="${esc(c.id)}">Retirer du site</button>`
+          : `<button class="btn small" data-status="publiee" data-course="${esc(c.id)}">Publier la formation</button>`}
+      </div>
+      ${lessons.map((l, n) => `<div class="vrow">
+        <div class="vrow-t"><span class="eyebrow">Étape ${n + 1}</span><span class="serif" style="font-size:22px;line-height:1.15">${esc(l.title_fr)}</span>
+          <span class="muted" style="font-size:13px">${paths[n] ? 'Vidéo en place' : 'Pas encore de vidéo'}</span></div>
+        ${signed[n] ? `<video src="${esc(signed[n])}" controls playsinline preload="metadata"></video>` : ''}
+        <div class="admin-actions">
+          <label class="btn small" style="cursor:pointer;position:relative">${paths[n] ? 'Remplacer la vidéo' : 'Ajouter une vidéo'}<input type="file" accept="video/*" data-video="${esc(l.id)}" data-course="${esc(c.id)}" data-old="${esc(paths[n] || '')}" style="position:absolute;width:1px;height:1px;opacity:0"></label>
+          ${paths[n] ? `<button class="btn ghost small" data-vremove="${esc(l.id)}" data-old="${esc(paths[n])}">Retirer</button>` : ''}
+        </div></div>`).join('')}
+    </div>`;
+  }));
+  return `
+  <section class="wrap" style="padding-top:48px;padding-bottom:88px">
+    <a class="link" href="#/espace">← Mon espace</a>
+    <h1 class="h-l reveal" style="margin:24px 0 10px">Vidéos des formations</h1>
+    <p class="muted" style="max-width:560px;margin-bottom:36px">Choisis l’étape, puis une vidéo de ta galerie (${MAX_VIDEO_MB} Mo maximum). Elle remplace l’ancienne tout de suite. Les vidéos restent privées : seules les personnes qui ont accès à la formation peuvent les voir.</p>
+    ${rows.length ? rows.join('') : '<div class="empty"><span class="serif">Aucune formation pour le moment.</span></div>'}
+  </section>`;
+}
+
+function bindAdminVideos() {
+  document.querySelectorAll('input[data-video]').forEach((input) => input.addEventListener('change', async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const label = input.closest('label');
+    if (file.size > MAX_VIDEO_MB * 1024 * 1024) { input.value = ''; return toast(`Cette vidéo dépasse ${MAX_VIDEO_MB} Mo. Exporte-la en 720p ou 1080p dans CapCut.`); }
+    label.firstChild.textContent = 'Envoi en cours… ne ferme pas la page';
+    try {
+      const ext = ((file.name.match(/\.(mp4|mov|m4v|webm)$/i) || [])[1] || 'mp4').toLowerCase();
+      const path = `${input.dataset.course}/${input.dataset.video}-${Date.now()}.${ext}`;
+      const up = await sb.storage.from('course-media').upload(path, file, { contentType: file.type || 'video/mp4', cacheControl: '3600' });
+      if (up.error) throw up.error;
+      const { error } = await sb.from('lesson_contents').upsert({ lesson_id: input.dataset.video, video_path: path }, { onConflict: 'lesson_id' });
+      if (error) throw error;
+      if (input.dataset.old) await sb.storage.from('course-media').remove([input.dataset.old]);
+      toast('Vidéo mise en ligne.');
+      router();
+    } catch (e) {
+      label.firstChild.textContent = 'Réessayer';
+      toast('Échec de l’envoi : ' + frenchError(e));
+    }
+  }));
+  document.querySelectorAll('button[data-vremove]').forEach((b) => b.addEventListener('click', async () => {
+    const { error } = await sb.from('lesson_contents').update({ video_path: null }).eq('lesson_id', b.dataset.vremove);
+    if (error) return toast(frenchError(error));
+    await sb.storage.from('course-media').remove([b.dataset.old]);
+    toast('Vidéo retirée.');
+    router();
+  }));
+  document.querySelectorAll('button[data-status]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    const { error } = await sb.from('courses').update({ status: b.dataset.status }).eq('id', b.dataset.course);
+    if (error) { b.disabled = false; return toast(frenchError(error)); }
+    toast(b.dataset.status === 'publiee' ? 'Formation publiée : elle est visible sur le site.' : 'Formation retirée du site.');
+    router();
+  }));
+}
+
 // ---------- routeur ----------
 function parseRoute() {
   const h = location.hash || '#/';
@@ -617,14 +907,15 @@ async function router() {
   if (!configured) { $main.innerHTML = viewSetup(); return; }
   document.querySelectorAll('.tabbar a').forEach((a) => {
     const tab = a.dataset.tab;
-    const on = (tab === 'accueil' && !page) || (tab === 'catalogue' && ['catalogue', 'univers', 'formation', 'tarifs'].includes(page)) || (tab === 'espace' && ['espace', 'connexion', 'inscription', 'mot-de-passe'].includes(page));
+    const on = (tab === 'accueil' && !page) || (tab === 'catalogue' && ['catalogue', 'univers', 'formation', 'tarifs', 'lecon', 'evaluation'].includes(page)) || (tab === 'espace' && ['espace', 'connexion', 'inscription', 'mot-de-passe'].includes(page));
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   const views = {
     catalogue: () => viewCatalogue(), univers: () => viewCatalogue(arg),
     formation: () => viewCourse(arg), tarifs: viewPricing, connexion: viewLogin, inscription: viewSignup,
     'mot-de-passe': viewForgot, 'nouveau-mot-de-passe': viewNewPassword, espace: viewMember,
-    admin: () => (arg === 'photos' ? viewAdminPhotos() : viewNotFound()),
+    admin: () => (arg === 'photos' ? viewAdminPhotos() : arg === 'videos' ? viewAdminVideos() : viewNotFound()),
+    lecon: () => viewLesson(arg), evaluation: () => viewFinal(arg),
   };
   const fn = page ? (views[page] || viewNotFound) : viewHome;
   try {
@@ -633,6 +924,8 @@ async function router() {
     $main.innerHTML = html;
     bindForms();
     bindAdminPhotos();
+    bindAdminVideos();
+    bindLesson();
     window.scrollTo(0, 0);
     $main.focus({ preventScroll: true });
   } catch (e) {
