@@ -5,7 +5,10 @@
 // =============================================================
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
-const cfg = window.NOFY_CONFIG || {};
+// Réglages publics de secours : le site fonctionne même si config.js ne se charge pas.
+const DEFAULT_CFG = { supabaseUrl: 'https://vpsviafymebllmnydbng.supabase.co', supabaseKey: 'sb_publishable_9AXLJzVNNA7ADJGbbBp1cg_C9Q4OAMk' };
+const fileCfg = window.NOFY_CONFIG || {};
+const cfg = (fileCfg.supabaseUrl && !String(fileCfg.supabaseUrl).startsWith('COLLE') && fileCfg.supabaseKey && !String(fileCfg.supabaseKey).startsWith('COLLE')) ? fileCfg : DEFAULT_CFG;
 const initialHash = location.hash; // lu avant que Supabase ne nettoie l'adresse
 const $main = document.getElementById('main');
 const $account = document.getElementById('account-slot');
@@ -443,9 +446,10 @@ function viewNotFound() {
 
 function viewSetup() {
   return `<section class="wrap"><div class="auth">
-    <span class="eyebrow">Configuration</span>
-    <h1 class="h-l">Presque prêt.</h1>
-    <p>Ouvre le fichier <strong>config.js</strong> et colle l’adresse de ton projet Supabase et ta clé publique.</p>
+    <span class="eyebrow">Connexion</span>
+    <h1 class="h-l">Un instant…</h1>
+    <p>Le site n’a pas pu se charger complètement. Vérifie ta connexion, puis réessaie.</p>
+    <button class="btn" onclick="location.reload()">Réessayer</button>
   </div></section>`;
 }
 
